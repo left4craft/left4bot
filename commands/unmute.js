@@ -29,41 +29,39 @@ module.exports = {
 		const player_query = interaction.options.getString('player');
 
 		await interaction.deferReply();
-		player_util.get_uuid(player_query, pool, log, async (uuid) => {
-			if(uuid === null) {
+		const uuid = await player_util.get_uuid(player_query, pool, log);
+		if(uuid === null) {
+			await interaction.editReply({embeds: [
+				new Discord.EmbedBuilder()
+					.setColor(config.color.fail)
+					.setDescription(`\n❌ **Could not find player by \`${player_query}\`.`
+					+ ' Please use a Minecraft username, Minecraft UUID, Discord tag, or Discord user id**')
+			]});
+		} else {
+			const player_data = await player_util.get_player_info(uuid, pool, redis_client, log);
+			if(player_data === null) {
 				await interaction.editReply({embeds: [
 					new Discord.EmbedBuilder()
 						.setColor(config.color.fail)
-						.setDescription(`\n❌ **Could not find player by \`${player_query}\`.`
-						+ ' Please use a Minecraft username, Minecraft UUID, Discord tag, or Discord user id**')
-				]});    
+						.setDescription(`\n❌ **Error getting data for uuid \`${uuid}\`.`)
+				]});
 			} else {
-				player_util.get_player_info(uuid, pool, redis_client, log, async (player_data) => {
-					if(player_data === null) {
-						await interaction.editReply({embeds: [
-							new Discord.EmbedBuilder()
-								.setColor(config.color.fail)
-								.setDescription(`\n❌ **Error getting data for uuid \`${uuid}\`.`)
-						]});
-					} else {
-						if(player_data['muted']) {
-							redis_client.publish('minecraft.console.hub.in', 'unmute ' + uuid);
-							await interaction.editReply({embeds: [
-								new Discord.EmbedBuilder()
-									.setColor(config.color.success)
-									.setDescription(`✅ ** ${player_data['username']} has been unmuted.**`)
-									.setTimestamp()
-							]});
-						} else {
-							await interaction.editReply({embeds: [
-								new Discord.EmbedBuilder()
-									.setColor(config.color.fail)
-									.setDescription(`\n❌ **Error: ${player_data['username']} is not muted.**`)
-							]}); 
-						}
-					}
-				});
+				if(player_data['muted']) {
+					await redis_client.publish('minecraft.console.hub.in', 'unmute ' + uuid);
+					await interaction.editReply({embeds: [
+						new Discord.EmbedBuilder()
+							.setColor(config.color.success)
+							.setDescription(`✅ ** ${player_data['username']} has been unmuted.**`)
+							.setTimestamp()
+					]});
+				} else {
+					await interaction.editReply({embeds: [
+						new Discord.EmbedBuilder()
+							.setColor(config.color.fail)
+							.setDescription(`\n❌ **Error: ${player_data['username']} is not muted.**`)
+					]});
+				}
 			}
-		});
+		}
 	}
 };

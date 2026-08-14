@@ -33,7 +33,7 @@ module.exports = {
 				if (command.hide) continue;
 
 				// console.log((await message.member.fetch()).roles);
-				if ((command.permission && !interaction.member.hasPermission(command.permission)) || (command.staffOnly === true && !interaction.member.roles.cache.some(r => config.staff_ranks.includes(r.name.toLowerCase()))) || (command.adminOnly === true && !interaction.member.roles.cache.some(r => config.admin_roles.includes(r.name.toLowerCase())))) {
+				if ((command.permission && !interaction.memberPermissions.has(command.permission)) || (command.staffOnly === true && !interaction.member.roles.cache.some(r => config.staff_ranks.includes(r.name.toLowerCase()))) || (command.adminOnly === true && !interaction.member.roles.cache.some(r => config.admin_roles.includes(r.name.toLowerCase())))) {
 					continue;
 				}
 
@@ -75,7 +75,7 @@ module.exports = {
 
 			if (command.usage) cmd.addFields({name: 'Example', value: `\`/${command.example}\``, inline: false});
 
-			if ((command.permission && !interaction.member.hasPermission(command.permission)) || (command.staffOnly === true && !interaction.member.roles.cache.some(r => config.staff_ranks.includes(r.name.toLowerCase()))) || (command.adminOnly === true && !interaction.member.roles.cache.some(r => config.admin_roles.includes(r.name.toLowerCase())))) {
+			if ((command.permission && !interaction.memberPermissions.has(command.permission)) || (command.staffOnly === true && !interaction.member.roles.cache.some(r => config.staff_ranks.includes(r.name.toLowerCase()))) || (command.adminOnly === true && !interaction.member.roles.cache.some(r => config.admin_roles.includes(r.name.toLowerCase())))) {
 				cmd.addFields({name: 'Required Permission', value: ':exclamation: You don\'t have permission to use this command', inline: true});
 			} else {
 				cmd.addFields({name: 'Required Permission', value: 'You have permission to use this command', inline: true});

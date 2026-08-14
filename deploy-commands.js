@@ -2,8 +2,7 @@ require('dotenv').config();
 const fs = require('fs');
 const config = require('./config.js');
 
-const { Routes } = require('discord.js');
-const { REST } = require('@discordjs/rest');
+const { Routes, REST } = require('discord.js');
 
 const commands = [];
 const command_names = [];

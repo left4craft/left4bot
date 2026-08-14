@@ -106,9 +106,9 @@ module.exports = {
 			for (let i = 0; i < options.length; i++) {
 				try {
 					await poll.react(unicode[i]);
-				} catch (e) {
+				} catch {
 					log.warn(`Failed to react to poll with ${unicode[i]} (${alphabet[i]})`);
-				} 
+				}
 			}
 
 

@@ -52,28 +52,26 @@ module.exports = {
 				.setDescription('\n❌ **Your ban duration is invalid.**')]});
 		} else {
 			await interaction.deferReply();
-			player_util.get_uuid(player, pool, log, async (uuid) => {
-				if(uuid === null) {
+			const uuid = await player_util.get_uuid(player, pool, log);
+			if(uuid === null) {
+				await interaction.editReply({embeds: [new Discord.EmbedBuilder()
+					.setColor(config.color.fail)
+					.setDescription(`\n❌ **Could not find player by \`${player}\`.`
+                 + ' Please use a Minecraft username, Minecraft UUID, Discord tag, or Discord user id**')]});
+			} else {
+				const player_data = await player_util.get_player_info(uuid, pool, redis_client, log);
+				if(player_data === null) {
 					await interaction.editReply({embeds: [new Discord.EmbedBuilder()
 						.setColor(config.color.fail)
-						.setDescription(`\n❌ **Could not find player by \`${player}\`.`
-                     + ' Please use a Minecraft username, Minecraft UUID, Discord tag, or Discord user id**')]});    
+						.setDescription(`\n❌ **Error getting data for uuid \`${uuid}\`.`)]});
 				} else {
-					player_util.get_player_info(uuid, pool, redis_client, log, async (player_data) => {
-						if(player_data === null) {
-							await interaction.editReply({embeds: [new Discord.EmbedBuilder()
-								.setColor(config.color.fail)
-								.setDescription(`\n❌ **Error getting data for uuid \`${uuid}\`.`)]});
-						} else {
-							redis_client.publish('minecraft.console.hub.in', 'ban ' + uuid + ' ' + (duration || '') + ' ' + reason + ' via Discord by ' + interaction.member.displayName);
-							await interaction.editReply({embeds: [new Discord.EmbedBuilder()
-								.setColor(config.color.success)
-								.setDescription(`✅ ** ${player_data['username']} has been banned.**`)
-								.setTimestamp()]});
-						}
-					});
+					await redis_client.publish('minecraft.console.hub.in', 'ban ' + uuid + ' ' + (duration || '') + ' ' + reason + ' via Discord by ' + interaction.member.displayName);
+					await interaction.editReply({embeds: [new Discord.EmbedBuilder()
+						.setColor(config.color.success)
+						.setDescription(`✅ ** ${player_data['username']} has been banned.**`)
+						.setTimestamp()]});
 				}
-			});
+			}
 		}
 	}
 };

@@ -10,7 +10,6 @@ const emojis = require('./emojis.json');
 const emoji = require('node-emoji');
 const Discord = require('discord.js');
 const client = new Discord.Client({
-	autoReconnect: true,
 	intents: [
 		Discord.GatewayIntentBits.Guilds,
 		Discord.GatewayIntentBits.DirectMessages,
@@ -22,12 +21,11 @@ const client = new Discord.Client({
 });
 
 const redis = require('redis');
-const query = require('minecraft-server-util');
+const mc_util = require('minecraft-server-util');
 
 const config = require('./config.js');
 const player_util = require('./util/player_util.js');
 const sync = require('./util/sync.js');
-const fetch = require('node-fetch');
 
 const Logger = require('leekslazylogger');
 const log = new Logger({
@@ -39,24 +37,33 @@ const log = new Logger({
 client.commands = new Discord.Collection();
 const cooldowns = new Discord.Collection();
 
-const chat_bridge = new Discord.WebhookClient({id: config.chat_webhook_id, token: process.env.CHAT_WEBHOOK_TOKEN});
-const redis_client = redis.createClient({
-	host: process.env.REDIS_HOST,
-	port: process.env.REDIS_PORT
-});
-const redis_subscriber = redis.createClient({
-	host: process.env.REDIS_HOST,
-	port: process.env.REDIS_PORT
-});
+const chat_bridge = new Discord.WebhookClient({ id: config.chat_webhook_id, token: process.env.CHAT_WEBHOOK_TOKEN });
 
+const redis_options = {
+	socket: {
+		host: process.env.REDIS_HOST,
+		port: parseInt(process.env.REDIS_PORT, 10)
+	},
+	password: process.env.REDIS_PASS || undefined
+};
+const redis_client = redis.createClient(redis_options);
+const redis_subscriber = redis.createClient(redis_options);
 
-const mysql = require('mysql');
-const sql_pool = mysql.createPool({
+const { Pool } = require('pg');
+const sql_pool = new Pool({
 	host: process.env.DB_HOST,
-	port: process.env.DB_PORT,
+	port: parseInt(process.env.DB_PORT, 10),
 	user: process.env.DB_USER,
 	password: process.env.DB_PASSWORD,
-	database: process.env.DB_NAME
+	database: process.env.DB_NAME,
+	// PlanetScale requires TLS; the cert chains to a public CA so the
+	// default Node trust store verifies it.
+	ssl: { rejectUnauthorized: true },
+	max: 5
+});
+
+sql_pool.on('error', (error) => {
+	log.error(error);
 });
 
 // object that can be passed to various commands and subscribers so they don't need to be re-declared every time
@@ -71,7 +78,7 @@ const dependencies = {
 	sql_pool: sql_pool,
 	player_util: player_util,
 	fetch: fetch,
-	minecraft_server_util: query,
+	minecraft_server_util: mc_util,
 	webhook: chat_bridge
 };
 
@@ -83,20 +90,7 @@ redis_subscriber.on('error', (error) => {
 	log.error(error);
 });
 
-// async function connect_redis() {
-// 	await redis_client.connect();
-// 	await redis_subscriber.connect();
-
-// 	if(process.env.REDIS_PASS) {
-// 		redis_client.auth(process.env.REDIS_PASS);
-// 		redis_subscriber.auth(process.env.REDIS_PASS);	
-// 	}
-// }
-
-redis_client.auth(process.env.REDIS_PASS);
-redis_subscriber.auth(process.env.REDIS_PASS);	
-
-client.once('ready', async () => {
+client.once('clientReady', async () => {
 	log.success('Connected to Discord API');
 	log.success(`Logged in as ${client.user.tag}`);
 
@@ -121,14 +115,6 @@ client.once('ready', async () => {
 	}
 	log.info(`Finished loading ${subscriber_files.length} subscribers`);
 
-	redis_subscriber.on('message', (channel, message) => {
-		for (const subscriber of subscribers) {
-			if (subscriber.channels.includes(channel)) {
-				subscriber.execute(channel, message, dependencies);
-			}
-		}
-	});
-
 	for (const subscriber of subscribers) {
 		for (const channel of subscriber.channels) {
 			subscribe_channels.push(channel);
@@ -137,35 +123,36 @@ client.once('ready', async () => {
 
 	let channels_set = new Set(subscribe_channels);
 
+	// node-redis v6 attaches the listener per subscription (message first, channel second)
 	for (let channel of channels_set) {
-		redis_subscriber.subscribe(channel);
+		await redis_subscriber.subscribe(channel, (message, chan) => {
+			for (const subscriber of subscribers) {
+				if (subscriber.channels.includes(chan)) {
+					Promise.resolve(subscriber.execute(chan, message, dependencies)).catch(e => log.error(e));
+				}
+			}
+		});
 	}
 
 	log.console(log.f(`[SUB] > Subscribed to ${subscribe_channels.length} channels: &9${subscribe_channels.join(', ')}`));
 
 	if (config.log_general) {
 		const chan = await client.channels.fetch(config.log_chan_id);
-		chan.send({embeds: [
-			new Discord.EmbedBuilder()
-				.setColor(config.color.success)
-				.setTitle('Started')
-				.setDescription(`✅ **»** Started successfully with **${commands.length} commands** and **${subscribe_channels.length} subscribers** loaded.`)
-				.setFooter({text: config.name, iconURL: client.user.avatarURL()})
-				.setTimestamp()
-		]}
-		);
+		chan.send({
+			embeds: [
+				new Discord.EmbedBuilder()
+					.setColor(config.color.success)
+					.setTitle('Started')
+					.setDescription(`✅ **»** Started successfully with **${commands.length} commands** and **${subscribe_channels.length} subscribers** loaded.`)
+					.setFooter({ text: config.name, iconURL: client.user.avatarURL() })
+					.setTimestamp()
+			]
+		});
 	}
 
 	const updatePresence = () => {
 		let num = Math.floor(Math.random() * config.activities.length);
 		client.user.setActivity(config.activities[num]);
-		// "type" option broke the bot presence for some reason, so just leaving it at "PLAYING" for now
-		// client.user.setPresence({
-		// 	activities: [{
-		// 		name: config.activities[num] + `  |  /help`,
-		// 		type: config.activity_types[num]
-		// 	}]
-		// });
 	};
 
 	updatePresence();
@@ -176,9 +163,10 @@ client.once('ready', async () => {
 	const updateStatusInfo = async () => {
 		log.info(`Pinging ${config.ip}`);
 		const cat = await client.channels.fetch(config.status_cat_id);
-		query(config.ip, config.port)
+		mc_util.status(config.ip, config.port)
 			.then((res) => {
-				const status = `online with ${res.onlinePlayers} ${res.onlinePlayers === 1 ? 'player' : 'players'}`;
+				const online = res.players.online;
+				const status = `online with ${online} ${online === 1 ? 'player' : 'players'}`;
 				log.console(log.f(`${config.name} is &a${status}`)); // log status - online
 
 				if (cat.name !== status) { // only if it is different
@@ -201,22 +189,22 @@ client.once('ready', async () => {
 		updateStatusInfo();
 	}, config.status_update_interval * 1000);
 
-	redis_client.publish('minecraft.punish', 'update');
+	redis_client.publish('minecraft.punish', 'update').catch(e => log.error(e));
 	setInterval(() => {
-		redis_client.publish('minecraft.punish', 'update');
+		redis_client.publish('minecraft.punish', 'update').catch(e => log.error(e));
 	}, config.update_punishment_interval * 1000);
 
-	sync.expire_tokens(redis_client);
+	sync.expire_tokens(redis_client).catch(e => log.error(e));
 	setInterval(() => {
-		sync.expire_tokens(redis_client);
+		sync.expire_tokens(redis_client).catch(e => log.error(e));
 	}, config.code_expire_interval * 1000);
 
 });
 
 client.on('interactionCreate', async interaction => {
 	// handle button inputs
-	if(interaction.isButton()) {
-		if(interaction.customId === 'sync') {
+	if (interaction.isButton()) {
+		if (interaction.customId === 'sync') {
 			await sync.sync_message(redis_client, interaction);
 		}
 		return;
@@ -225,18 +213,18 @@ client.on('interactionCreate', async interaction => {
 	// handle chat inputs
 	if (!interaction.isChatInputCommand()) return;
 	const command = client.commands.get(interaction.commandName);
-	if(!command) {
+	if (!command) {
 		await interaction.reply('Error: Command not found.');
 		return;
 	}
 
-	if(command.guildOnly && interaction.guild === null) {
+	if (command.guildOnly && interaction.guild === null) {
 		await interaction.reply('Sorry, this command can only be used in a server.');
 		return;
 	}
 
 	// @TODO improve permissions
-	if ((command.permission && !interaction.member.hasPermission(command.permission)) || (command.staffOnly === true && !interaction.member.roles.cache.some(r => config.staff_ranks.includes(r.name.toLowerCase()))) || (command.adminOnly === true && !interaction.member.roles.cache.some(r => config.admin_roles.includes(r.name.toLowerCase())))) {
+	if ((command.permission && !interaction.memberPermissions.has(command.permission)) || (command.staffOnly === true && !interaction.member.roles.cache.some(r => config.staff_ranks.includes(r.name.toLowerCase()))) || (command.adminOnly === true && !interaction.member.roles.cache.some(r => config.admin_roles.includes(r.name.toLowerCase())))) {
 		await interaction.reply({
 			embeds: [new Discord.EmbedBuilder()
 				.setColor(config.color.fail)
@@ -277,7 +265,7 @@ client.on('interactionCreate', async interaction => {
 	} catch (error) {
 		log.error(`An error occurred whilst executing the '${command.name}' command`);
 		log.error(error);
-		if(interaction.replied) {
+		if (interaction.replied) {
 			await interaction.followUp(`❌ An error occurred whilst executing the \`${command.name}\` command.\nThis issue has been reported.`);
 		} else {
 			await interaction.reply(`❌ An error occurred whilst executing the \`${command.name}\` command.\nThis issue has been reported.`);
@@ -289,31 +277,6 @@ client.on('interactionCreate', async interaction => {
 client.on('messageCreate', async message => {
 	if (message.author.bot && (message.author.id !== '836714577474617346')) return;
 
-	// console.log(JSON.stringify(message));
-
-	// check if message is dm
-	// if (message.guild === null) {
-	// 	// console.log('dm');
-	// 	if (message.author.id === client.user.id) return;
-	// 	if (config.log_dm) {
-	// 		if (config.log_general) {
-	// 			(await client.channels.fetch(config.log_chan_id)).send({
-	// 				embeds: [new Discord.EmbedBuilder()
-	// 					.setAuthor({name: message.author.username, iconURL: message.author.avatarURL()})
-	// 					.setTitle('DM Logger')
-	// 					.addFields({name: 'Username', value: message.author.tag, inline: true})
-	// 					.addFields({name: 'Message', value: message.content, inline: true})
-	// 					.setFooter({text: config.name, iconURL: client.user.avatarURL()})
-	// 					.setTimestamp()]
-	// 			});
-	// 		}
-	// 	}
-
-	// 	sync.sync_message(redis_client, message.channel, message.author.id);
-
-	// 	return;
-	// }
-
 	const is_linked_channel = message.channel.id === config.chat_bridge_chan_id || message.channel.id === config.admin_chan_id;
 	if (is_linked_channel) {
 		if (message.content.length > 256) {
@@ -321,44 +284,36 @@ client.on('messageCreate', async message => {
 		} else if (message.content.toLowerCase() === 'list') {
 			log.console(`${message.author.tag} listed online players`);
 
-			redis_client.get('minecraft.players', (err, response) => {
-				let text = '';
+			let text = '';
+			try {
+				const response = await redis_client.get('minecraft.players');
+				let players = JSON.parse(response || '[]');
+				let player_count = Object.keys(players).length;
+				let player_names = players.map(player => player.username);
 
-				if (err) {
-					log.error(err);
-					text = 'Failed to parse minecraft.players';
+				switch (player_count) {
+				case 0:
+					text = 'No players online';
+					break;
+				case 1:
+					text = `There is **${player_count}** player online: \`${player_names.join(', ')}\``;
+					break;
+				default:
+					text = `There are **${player_count}** players online: \`${player_names.join(', ')}\``;
+					break;
 				}
 
-				try {
-					let players = JSON.parse(response);
-					let player_count = Object.keys(players).length;
-					let player_names = players.map(player => player.username);
+			} catch (e) {
+				log.warn('Could not parse minecraft.players!');
+				log.error(e);
+				text = 'Failed to parse minecraft.players';
+			}
 
-					switch (player_count) {
-					case 0:
-						text = 'No players online';
-						break;
-					case 1:
-						text = `There is **${player_count}** player online: \`${player_names.join(', ')}\``;
-						break;
-					default:
-						text = `There are **${player_count}** players online: \`${player_names.join(', ')}\``;
-						break;
-					}
-
-				} catch (e) {
-					log.warn('Could not parse minecraft.players!');
-					log.error(e);
-					text = 'Failed to parse minecraft.players';
-				}
-
-				message.channel.send(text);
-				message.delete();
-			});
+			message.channel.send(text);
+			message.delete();
 		} else {
 			const role = message.member.roles.highest.name;
 			const name = message.member.displayName;
-			// let content = yourls.conditionalReplace(message.cleanContent, dependencies);
 			let content = emoji
 				.unemojify(message.cleanContent) // replace standard/unicode emojis
 				.replace(/<a?(:\S*:)\d{18}>/gm, '$1') // replace custom emoji with their names
@@ -376,12 +331,13 @@ client.on('messageCreate', async message => {
 				// @TODO Check if rank sufficient to use color and format
 				color: true,
 				format: true
-			}));
+			})).catch(e => log.error(e));
 
 			log.console(`[CHAT OUT] [${role}] ${name}: ${content}`);
 
 			if (message.channel.id === config.admin_chan_id) {
-				chat_bridge.send(content, {
+				chat_bridge.send({
+					content: content,
 					avatarURL: message.author.displayAvatarURL(),
 					username: name
 				});
@@ -389,7 +345,7 @@ client.on('messageCreate', async message => {
 				const admin = await client.channels.fetch(config.admin_chan_id);
 				admin.send(`[DSC] **${name}** said: \`${content.replace(/`/g, '\\`')}\``);
 			}
-			
+
 		}
 	} else if (message.channel.id === config.count_chan_id && message.author.id !== client.user.id) {
 		if (
@@ -397,69 +353,53 @@ client.on('messageCreate', async message => {
 			message.member.roles.cache.some(r => config.admin_roles.includes(r.name.toLowerCase())) // is admin
 		) {
 			let this_num = parseInt(message.content);
-			redis_client.set('minecraft.countinggame', JSON.stringify({ 'last_num': this_num, 'last_author': message.author.id }));
+			await redis_client.set('minecraft.countinggame', JSON.stringify({ 'last_num': this_num, 'last_author': message.author.id }));
 			return message.react('✅');
 		}
-		redis_client.get('minecraft.countinggame', (err, response) => {
-			let last_num = 0;
-			let last_author = 0;
 
-			if (err) {
-				log.error(err);
-			}
+		let last_num = 0;
+		let last_author = 0;
 
-			try {
-				response = JSON.parse(response);
-				last_num = response['last_num'];
-				last_author = response['last_author'];
-			} catch (e) {
-				log.warn('Could not parse minecraft.countinggame');
-				log.error(e);
-			}
+		try {
+			const response = JSON.parse(await redis_client.get('minecraft.countinggame'));
+			last_num = response['last_num'];
+			last_author = response['last_author'];
+		} catch (e) {
+			log.warn('Could not parse minecraft.countinggame');
+			log.error(e);
+		}
 
-			let this_num = parseInt(message.content.split(' ')[0]);
-			if(isNaN(this_num) || this_num !== last_num + 1 || last_author === message.author.id) {
-				message.delete();
-				return;
-			} else {
-				redis_client.set('minecraft.countinggame', JSON.stringify({'last_num': this_num, 'last_author': message.author.id}));
+		let this_num = parseInt(message.content.split(' ')[0]);
+		if (isNaN(this_num) || this_num !== last_num + 1 || last_author === message.author.id) {
+			message.delete();
+			return;
+		} else {
+			await redis_client.set('minecraft.countinggame', JSON.stringify({ 'last_num': this_num, 'last_author': message.author.id }));
 
-				if(Math.random() < 0.08) {
-					message.reply('You just won $25 in game for counting ' + String(this_num));
-					player_util.get_uuid(message.author.id, sql_pool, log, (uuid) => {
-						if(uuid != null) {
-							redis_client.publish('minecraft.console.survival.in', `eco give ${uuid} 25`);
-						}
-					});
-				} else if (Math.random() < 0.02) {
-					message.reply('You just won $50 in game for counting ' + String(this_num));
-					player_util.get_uuid(message.author.id, sql_pool, log, (uuid) => {
-						if(uuid != null) {
-							redis_client.publish('minecraft.console.survival.in', `eco give ${uuid} 50`);
-						}
-					});
-				} else if (Math.random() < 0.01) {
-					message.reply('You just won a normal crate key in game for counting ' + String(this_num));
-					player_util.get_uuid(message.author.id, sql_pool, log, (uuid) => {
-						if (uuid != null) {
-							redis_client.publish('minecraft.console.hub.in', `givecosmetic ${message.member.displayName} 1 0`);
-						}
-					});
-					
+			if (Math.random() < 0.08) {
+				message.reply('You just won $25 in game for counting ' + String(this_num));
+				const uuid = await player_util.get_uuid(message.author.id, sql_pool, log);
+				if (uuid != null) {
+					redis_client.publish('minecraft.console.survival.in', `eco give ${uuid} 25`).catch(e => log.error(e));
+				}
+			} else if (Math.random() < 0.02) {
+				message.reply('You just won $50 in game for counting ' + String(this_num));
+				const uuid = await player_util.get_uuid(message.author.id, sql_pool, log);
+				if (uuid != null) {
+					redis_client.publish('minecraft.console.survival.in', `eco give ${uuid} 50`).catch(e => log.error(e));
+				}
+			} else if (Math.random() < 0.01) {
+				message.reply('You just won a normal crate key in game for counting ' + String(this_num));
+				const uuid = await player_util.get_uuid(message.author.id, sql_pool, log);
+				if (uuid != null) {
+					redis_client.publish('minecraft.console.hub.in', `givecosmetic ${message.member.displayName} 1 0`).catch(e => log.error(e));
 				}
 			}
-		});
+		}
 	}
 });
 
-// client.on('guildMemberAdd', member => {
-// 	member.createDM(dm => {
-// 		dm.send(`Welcome to ${config.name}. Please read the information in <#${config.welcome_chan_id}> *(scroll up!).*`);
-// 		sync.sync_message(redis_client, dm, member.id);
-// 	});
-// });
-
-client.on('rateLimit', limit => {
+client.rest.on('rateLimited', limit => {
 	log.warn('Rate-limited!');
 	log.debug(limit);
 });
@@ -481,25 +421,16 @@ process.on('beforeExit', (code) => {
 	log.console(`Exiting (${code})`);
 });
 
-// module.exports.conditionalReplace = (str, depend) => new Promise(resolve => resolve(str.replace(regex, async url => {
-//     if (url.length < depend.config.yourls.max_length) return url;
-//     else return await module.exports.shorten(url, false, depend);
-// })));
+async function main() {
+	// node-redis v6 requires an explicit connect before any command
+	await redis_client.connect();
+	await redis_subscriber.connect();
+	log.success('Connected to Redis');
 
-// module.exports.conditionalReplace = async (str, depend) => new Promise(resolve => {
-// 	let urls = str.match(regex);
-// 	let strArr = str.split(regex);
-// 	for (const i in urls) {
-// 		if (urls[i].length > depend.config.yourls.max_length) {
-// 			urls[i] = await module.exports.shorten(url, false, depend);
-// 		}
-// 	}
-// 	let finalStr = ''
-// 	for(const i in strArr) {
-// 		finalStr += strArr[i];
-// 		if (urls[i] !== undefined) finalStr += urls[i];
-// 	}
-// 	resolve(finalStr);
-// });
+	await client.login(process.env.DISCORD_BOT_TOKEN);
+}
 
-client.login(process.env.DISCORD_BOT_TOKEN);
+main().catch(error => {
+	log.error(error);
+	process.exit(1);
+});

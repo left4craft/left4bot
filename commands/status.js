@@ -20,17 +20,18 @@ module.exports = {
 			discord_lib: Discord,
 			log,
 			fetch,
-			minecraft_server_util: query,
+			minecraft_server_util: mc_util,
 		} = depend;
 
 		await interaction.deferReply();
 
-		// query bungee to update the status category        
-		query(config.ip, config.port)
+		// query the proxy to update the status category
+		mc_util.status(config.ip, config.port)
 			.then(async (res) => {
-				log.console(log.f(`${config.name} is &aonline with ${res.onlinePlayers} ${res.onlinePlayers === 1 ? 'player' : 'players'}&f, updating status category`)); // log status - online
+				const online = res.players.online;
+				log.console(log.f(`${config.name} is &aonline with ${online} ${online === 1 ? 'player' : 'players'}&f, updating status category`)); // log status - online
 
-				(await client.channels.fetch(config.status_cat_id)).setName(`online with ${res.onlinePlayers} ${res.onlinePlayers === 1 ? 'player' : 'players'}`); // cat name
+				(await client.channels.fetch(config.status_cat_id)).setName(`online with ${online} ${online === 1 ? 'player' : 'players'}`); // cat name
 
 				client.user.setStatus('online'); // green status
 			})
