@@ -25,6 +25,10 @@ module.exports = {
 				.replace(/&#[0-9A-Fa-f]{6}/g, '');
 		};
 
+		// "[user] Nick" -> "[User] Nick"; the backend sends the LuckPerms group
+		// name, which is stored lowercase
+		const capitalize_rank = (name) => name.replace(/^\[([a-z])/, (m, c) => '[' + c.toUpperCase());
+
 		try {
 			// console.log(message);
 			message = JSON.parse(message);
@@ -34,9 +38,10 @@ module.exports = {
 			case 'chat':
 				log.console(`[CHAT IN] ${message.name}: ${clean_content}`);
 				webhook.send({
-					avatarURL: 'https://crafatar.com/avatars/' + message.uuid,
+					// crafatar.com shut down; mc-heads takes dashed uuids too
+					avatarURL: 'https://mc-heads.net/avatar/' + message.uuid,
 					content: clean_content,
-					username: strip(message.webhook_name)
+					username: capitalize_rank(strip(message.webhook_name))
 				});
 				admin_chat.send(`[MC] **${strip(message.nick)}** said: \`${clean_content.replace(/`/g, '\\`')}\``);
 				break;
