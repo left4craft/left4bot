@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node index.js",
+    "test": "node --test",
     "deploy-commands": "node deploy-commands.js",
     "lint": "eslint ."
   },
@@ -17,7 +18,6 @@
     "discord.js": "^14.27.0",
     "dotenv": "^17.4.2",
     "leekslazylogger": "^2.0.7",
-    "minecraft-server-util": "^5.4.4",
     "node-emoji": "^2.2.0",
     "pg": "^8.23.0",
     "redis": "^6.2.1"

@@ -15,7 +15,6 @@ module.exports = {
 		fail: 0xD65A49
 	},
 	ip: 'mc.left4craft.org',
-	port: 25565,
 	guild_id: '424571587413540874',
 	activities: ['Minecraft', 'on mc.left4craft.org', 'with nuclear launch codes', 'Minecraft on mc.left4craft.org'],
 	activity_types: ['PLAYING', 'PLAYING', 'PLAYING', 'PLAYING'],
@@ -40,7 +39,7 @@ module.exports = {
 	subscription_roles: {
 		status: {
 			title: 'Status notifications',
-			description: 'Get mentioned when there is a status notification posted to <#701035082240229477>.\nTo prevent you from throwing your phone at a wall in the event that multiple servers go offline simultaneously, the notification service is limited to **1 ping per 5 minutes**.',
+			description: 'Get mentioned when Left4Status posts a status update to <#701035082240229477>.',
 			role: '701904205144653886',
 			id: 'status'
 		},
@@ -62,6 +61,7 @@ module.exports = {
 	 * Status
 	 */
 	status_update_interval: 60, // in seconds
+	status_api_url: process.env.LEFT4STATUS_API_URL, // defaults to the status page's published configuration
 	status_cat_id: '697518406013812837',
 	status_page: 'https://status.left4craft.org',
 	status_page_pretty: 'status.left4craft.org',

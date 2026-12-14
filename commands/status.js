@@ -1,4 +1,13 @@
-const { SlashCommandBuilder } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+
+const display = {
+	online: { square: '🟩', title: 'is online', color: 0x4CAF50 },
+	degraded: { square: '🟨', title: 'has degraded performance', color: 0xF2C94C },
+	severe: { square: '🟧', title: 'has severe lag', color: 0xF2994A },
+	maintenance: { square: '🟦', title: 'is under maintenance', color: 0x4285F4 },
+	offline: { square: '🟥', title: 'is offline', color: 0xD65A49 },
+	unknown: { square: '⬜', title: 'status is unknown', color: 0x9099A2 }
+};
 
 module.exports = {
 	name: 'status',
@@ -12,80 +21,39 @@ module.exports = {
 	cooldown: 60,
 	guildOnly: true,
 	adminOnly: false,
-	async execute(interaction, depend) {
-		const client = interaction.client;
-
-		const {
-			config,
-			discord_lib: Discord,
-			log,
-			fetch,
-			minecraft_server_util: mc_util,
-		} = depend;
-
+	async execute(interaction, { config, refreshStatus }) {
 		await interaction.deferReply();
+		const snapshot = await refreshStatus();
+		if (!snapshot) {
+			return interaction.editReply(`Current server status is unavailable. Check ${config.status_page} for updates.`);
+		}
 
-		// query the proxy to update the status category
-		mc_util.status(config.ip, config.port)
-			.then(async (res) => {
-				const online = res.players.online;
-				log.console(log.f(`${config.name} is &aonline with ${online} ${online === 1 ? 'player' : 'players'}&f, updating status category`)); // log status - online
+		const { at, proxy, servers } = snapshot;
+		const { title, color } = display[proxy.state];
+		const description = [];
+		if (proxy.players !== undefined && ['online', 'degraded', 'severe'].includes(proxy.state)) {
+			const count = proxy.players;
+			description.push(`**${count}** ${count === 1 ? 'player is' : 'players are'} online at **${config.ip}**.`);
+			if (count) description.push(`Chat with players in <#${config.chat_bridge_chan_id}>.`);
+		}
+		description.push('Use `/subscribe status` for notifications.',
+			`View full system status at [${config.status_page_pretty}](${config.status_page}).`);
 
-				(await client.channels.fetch(config.status_cat_id)).setName(`online with ${online} ${online === 1 ? 'player' : 'players'}`); // cat name
+		const embed = new EmbedBuilder()
+			.setTitle(`${config.name} ${title}`)
+			.setURL(config.status_page)
+			.setColor(color)
+			.setDescription(description.join('\n\n'))
+			.setFooter({ text: 'Last checked by Left4Status' })
+			.setTimestamp(at);
 
-				client.user.setStatus('online'); // green status
-			})
-			.catch(async () => {
-				log.console(log.f(`${config.name} is &coffline`)); // log status - offline
-
-				(await client.channels.fetch(config.status_cat_id)).setName('server is offline (!status)'); // cat name
-
-				client.user.setStatus('dnd'); // red status
-
-				// throw err;
-			});
-
-
-
-		// get data from api for embed
-		fetch('https://api.status.left4craft.org/status')
-			.then(res => res.json())
-			.then(json => {
-
-				let servers = Object.keys(json);
-				let players = json.bungee?.status?.players || 0;
-				// Type \`list\` in <#${config.chat_bridge_chan_id}> for a list of online players.
-				// let player_list = json.services.minecraft.proxy.players.replace(/,/g, ', ').trim();
-
-				let description = [
-					`**${players}** ${players === 1 ? 'person' : 'people'} ${players === 1 ? 'is' : 'are'} currently playing on **${config.ip}**.`,
-					`\nCommunicate with these players in <#${config.chat_bridge_chan_id}>.`,
-					'\nYou can subscribe to status update notifications by using `/subscribe status`.',
-					`View full system status at [${config.status_page_pretty}](${config.status_page}).`
-				];
-
-				let embed = new Discord.EmbedBuilder()
-					.setAuthor({name: 'Status', iconURL: 'https://status.left4craft.org/icons/online.png', url: config.status_page})
-					.setColor(config.color.success)
-					.setTitle(`${config.name} is ${json.bungee?.status?.online ? 'online' : 'offline'}`, config.status_page)
-					.setDescription(description[0] + '\n' + description[1] + '\n' + description[2] + '\n' + description[3])
-					.setFooter({text: `${config.name} | Data could be up to 5 minutes old`, iconURL: client.user.avatarURL()})
-					.setTimestamp();
-
-
-				for (let server of servers) {
-					if(server.startsWith('cached') || json[server].type === 'website') continue;
-
-					let colour = json[server].status?.online ? 'green' : 'red';
-					let status = json[server].status?.online ? 'online' : 'offline';
-					let tps = '';
-					if (json[server].status?.tps) tps = `**TPS:** \`${json[server].status.tps}\`\n`;
-					let info = `**Status:** \`${status}\`\n${tps}**Players:** \`${json[server].status?.players || 0}\``;
-					embed.addFields({name: `:${colour}_square: **${json[server].display_name}**`, value: info, inline: true});
-				}
-
-				interaction.editReply({embeds: [embed]});
-			});
-
+		for (const { name, state, players, tps, mspt } of servers) {
+			const info = [`**Status:** \`${state}\``];
+			if (players !== undefined) info.push(`**Players:** \`${players}\``);
+			if (tps !== undefined) info.push(`**TPS:** \`${tps}\``);
+			if (mspt !== undefined) info.push(`**MSPT:** \`${mspt}\``);
+			embed.addFields({ name: `${display[state].square} ${name}`, value: info.join('\n'), inline: true });
+		}
+		return interaction.editReply({ embeds: [embed] });
 	}
 };

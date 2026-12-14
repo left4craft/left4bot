@@ -21,7 +21,8 @@ const client = new Discord.Client({
 });
 
 const redis = require('redis');
-const mc_util = require('minecraft-server-util');
+const { createStatusMonitor } = require('./util/status.js');
+const { startHeartbeat } = require('./util/heartbeat.js');
 
 const config = require('./config.js');
 const player_util = require('./util/player_util.js');
@@ -78,9 +79,9 @@ const dependencies = {
 	sql_pool: sql_pool,
 	player_util: player_util,
 	fetch: fetch,
-	minecraft_server_util: mc_util,
 	webhook: chat_bridge
 };
+dependencies.refreshStatus = createStatusMonitor(dependencies);
 
 redis_client.on('error', (error) => {
 	log.error(error);
@@ -93,6 +94,13 @@ redis_subscriber.on('error', (error) => {
 client.once('clientReady', async () => {
 	log.success('Connected to Discord API');
 	log.success(`Logged in as ${client.user.tag}`);
+
+	const stopHeartbeat = startHeartbeat(dependencies);
+	if (stopHeartbeat) {
+		const shutdown = () => stopHeartbeat().finally(() => process.exit(0));
+		process.once('SIGINT', shutdown);
+		process.once('SIGTERM', shutdown);
+	}
 
 	const commands = fs.readdirSync('./commands').filter(file => file.endsWith('.js'));
 
@@ -160,34 +168,8 @@ client.once('clientReady', async () => {
 		updatePresence();
 	}, 15000);
 
-	const updateStatusInfo = async () => {
-		log.info(`Pinging ${config.ip}`);
-		const cat = await client.channels.fetch(config.status_cat_id);
-		mc_util.status(config.ip, config.port)
-			.then((res) => {
-				const online = res.players.online;
-				const status = `online with ${online} ${online === 1 ? 'player' : 'players'}`;
-				log.console(log.f(`${config.name} is &a${status}`)); // log status - online
-
-				if (cat.name !== status) { // only if it is different
-					cat.setName(status);
-					log.info('Status has changed, updating status category');
-					client.user.setStatus('online'); // green status
-				}
-			})
-			.catch(() => {
-				log.console(`${config.name} is &coffline`);
-
-				cat.setName('server is offline (!status)'); // cat name
-				client.user.setStatus('dnd'); // red status
-			});
-
-	};
-
-	updateStatusInfo();
-	setInterval(() => {
-		updateStatusInfo();
-	}, config.status_update_interval * 1000);
+	dependencies.refreshStatus();
+	setInterval(dependencies.refreshStatus, config.status_update_interval * 1000);
 
 	redis_client.publish('minecraft.punish', 'update').catch(e => log.error(e));
 	setInterval(() => {
