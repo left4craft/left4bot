@@ -84,7 +84,7 @@ test('stale, malformed or unavailable status resolves the deferred reply without
 		() => { throw new Error('timeout'); }
 	]) {
 		const { execute, category, user } = setup(t, response);
-		assert.match(await execute(), /unavailable.*status.left4craft.org/);
+		assert.match(await execute(), /unavailable.*status.left4craft.com/);
 		assert.equal(category.name, 'status unknown (/status)');
 		assert.equal(user.presence.status, 'idle');
 	}

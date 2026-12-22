@@ -14,9 +14,9 @@ module.exports = {
 		success: 0x4CAF50, // for embeds
 		fail: 0xD65A49
 	},
-	ip: 'mc.left4craft.org',
+	ip: 'mc.left4craft.com',
 	guild_id: '424571587413540874',
-	activities: ['Minecraft', 'on mc.left4craft.org', 'with nuclear launch codes', 'Minecraft on mc.left4craft.org'],
+	activities: ['Minecraft', 'on mc.left4craft.com', 'with nuclear launch codes', 'Minecraft on mc.left4craft.com'],
 	activity_types: ['PLAYING', 'PLAYING', 'PLAYING', 'PLAYING'],
 	cooldown: 3,// default (in seconds), can be different for each command
 
@@ -63,8 +63,8 @@ module.exports = {
 	status_update_interval: 60, // in seconds
 	status_api_url: process.env.LEFT4STATUS_API_URL, // defaults to the status page's published configuration
 	status_cat_id: '697518406013812837',
-	status_page: 'https://status.left4craft.org',
-	status_page_pretty: 'status.left4craft.org',
+	status_page: 'https://status.left4craft.com',
+	status_page_pretty: 'status.left4craft.com',
 
 	/**
 	 * Chat bridge
@@ -80,7 +80,7 @@ module.exports = {
 	update_punishment_interval: 60, // how often to check whether to mute / unmute people, in seconds
 	muted_channel_id: '587122816797769788',
 	support_channel_id: '424868800509509633',
-	litebans_base_url: 'https://www.left4craft.org/punishments/for/', // WITH trailing slash
+	litebans_base_url: 'https://www.left4craft.com/punishments/for/', // WITH trailing slash
 
 	/**
 	 * Role sync
@@ -127,28 +127,28 @@ module.exports = {
 	// Links/websites
 	links: [{
 		name: 'Home',
-		url: 'https://www.left4craft.org',
-		pretty: 'www.left4craft.org'
+		url: 'https://www.left4craft.com',
+		pretty: 'www.left4craft.com'
 	},
 	{
 		name: 'Discord Server',
-		url: 'https://discord.left4craft.org',
-		pretty: 'discord.left4craft.org'
+		url: 'https://discord.left4craft.com',
+		pretty: 'discord.left4craft.com'
 	},
 	{
 		name: 'Shop / Donation Store',
-		url: 'https://www.left4craft.org/shop',
-		pretty: 'www.left4craft.org/shop'
+		url: 'https://www.left4craft.com/shop',
+		pretty: 'www.left4craft.com/shop'
 	},
 	{
 		name: 'Punishments',
-		url: 'https://www.left4craft.org/punishments',
-		pretty: 'www.left4craft.org/punishments'
+		url: 'https://www.left4craft.com/punishments',
+		pretty: 'www.left4craft.com/punishments'
 	},
 	{
 		name: 'Status',
-		url: 'https://status.left4craft.org',
-		pretty: 'status.left4craft.org'
+		url: 'https://status.left4craft.com',
+		pretty: 'status.left4craft.com'
 	}
 	],
 

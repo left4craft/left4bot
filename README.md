@@ -10,7 +10,7 @@ Copy any missing settings from [env.txt](env.txt) into the bot's private environ
 
 | Variable | Value |
 | --- | --- |
-| `LEFT4STATUS_API_URL` | Optional read base URL from the Left4Status stack output `ApiUrl`. By default the bot discovers it from `https://status.left4craft.org/status-config.json`. |
+| `LEFT4STATUS_API_URL` | Optional read base URL from the Left4Status stack output `ApiUrl`. By default the bot discovers it from `https://status.left4craft.com/status-config.json`. |
 | `LEFT4STATUS_HEARTBEAT_URL` | Full HTTPS `HeartbeatEndpoint` output including `/v1/heartbeat`. |
 | `LEFT4STATUS_SECRET` | The bot's own signing key. Generate 64 random hex characters and store the same literal string in the SSM SecureString `/left4status-v3/plugins/left4bot`. Keep this separate from Discord tokens and game server keys. |
 
