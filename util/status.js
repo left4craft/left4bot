@@ -43,16 +43,29 @@ function categoryName({ state, players }) {
 }
 
 function createStatusMonitor({ config, discord_client: client, fetch, log }) {
-	let api;
+	let statusUrl;
 	let renaming = false;
 
 	async function read(url) {
 		const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
 		if (!response.ok) {
 			await response.body?.cancel();
-			throw new Error(`HTTP ${response.status}`);
+			throw new Error(`HTTP ${response.status} from ${url.origin}${url.pathname}`);
 		}
 		return response.json();
+	}
+
+	async function resolveStatusUrl() {
+		const site = new URL(config.status_page);
+		const source = config.status_api_url ? new URL(config.status_api_url) : site;
+		// The website publishes the read Lambda's URL in a separate configuration file.
+		if (source.href === site.href) source.pathname = '/status-config.json';
+		if (source.pathname.endsWith('/status-config.json')) {
+			const published = await read(source);
+			if (!published?.api) throw new Error('Missing API URL in status-config.json');
+			return new URL('/v1/status', published.api);
+		}
+		return new URL('/v1/status', source);
 	}
 
 	async function updateDiscord(proxy = { state: 'unknown' }) {
@@ -74,11 +87,10 @@ function createStatusMonitor({ config, discord_client: client, fetch, log }) {
 	async function refreshStatus() {
 		let snapshot;
 		try {
-			// Discover the deployed read Lambda the same way as the status page.
-			api ??= config.status_api_url || (await read(`${config.status_page}/status-config.json`)).api;
-			snapshot = parseStatus(await read(new URL('/v1/status', api)));
+			statusUrl ??= await resolveStatusUrl();
+			snapshot = parseStatus(await read(statusUrl));
 		} catch (error) {
-			api = undefined;
+			statusUrl = undefined;
 			log.warn(`Left4Status unavailable: ${error.message}`);
 		}
 		// A slow or failed Discord rename must not delay the slash command.

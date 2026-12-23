@@ -61,7 +61,7 @@ module.exports = {
 	 * Status
 	 */
 	status_update_interval: 60, // in seconds
-	status_api_url: process.env.LEFT4STATUS_API_URL, // defaults to the status page's published configuration
+	status_api_url: process.env.LEFT4STATUS_API_URL, // optional read API base or status-config.json URL
 	status_cat_id: '697518406013812837',
 	status_page: 'https://status.left4craft.com',
 	status_page_pretty: 'status.left4craft.com',

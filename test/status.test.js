@@ -5,7 +5,7 @@ const { createStatusMonitor } = require('../util/status');
 const command = require('../commands/status');
 
 const api = 'https://read.invalid/';
-function setup(t, response, override) {
+function setup(t, response, override, discovery = () => Response.json({ api })) {
 	const category = { name: '', setName: t.mock.fn(name => { category.name = name; }) };
 	const user = { presence: { status: 'idle' }, setStatus: status => { user.presence.status = status; } };
 	const requests = [];
@@ -17,7 +17,7 @@ function setup(t, response, override) {
 		fetch: async (url, { signal }) => {
 			assert.ok(signal instanceof AbortSignal);
 			requests.push(String(url));
-			return String(url).endsWith('/status-config.json') ? Response.json({ api }) : response();
+			return new URL(url).pathname.endsWith('/status-config.json') ? discovery() : response();
 		}
 	});
 	const execute = async () => {
@@ -57,6 +57,27 @@ test('the command and scheduled updates share discovery, proxy counts and snapsh
 	await refreshStatus();
 	assert.equal(category.setName.mock.callCount(), 1);
 	assert.deepEqual(requests, [config.status_page + '/status-config.json', api + 'v1/status', api + 'v1/status']);
+});
+
+test('an explicit status-config.json URL or website resolves to the published API', async t => {
+	const configUrl = 'https://status.left4craft.com/status-config.json';
+	const response = () => Response.json({ at: Date.now(), services: [{ id: 'proxy', state: 'online' }] });
+	for (const override of [configUrl, config.status_page + '/', 'https://preview.invalid/status-config.json']) {
+		const { execute, requests } = setup(t, response, override);
+		assert.equal((await execute()).title, 'Left4Craft is online');
+		assert.deepEqual(requests, [override.endsWith('/') ? configUrl : override, api + 'v1/status']);
+	}
+});
+
+test('HTTP errors identify which request failed without logging query parameters', async t => {
+	const missing = () => new Response(null, { status: 404 });
+	const url = config.status_page + '/status-config.json';
+	const discovery = setup(t, missing, url + '?private=value', missing);
+	await discovery.refreshStatus();
+	assert.equal(discovery.log.warn.mock.calls[0].arguments[0], 'Left4Status unavailable: HTTP 404 from ' + url);
+	const read = setup(t, missing, url);
+	await read.refreshStatus();
+	assert.equal(read.log.warn.mock.calls[0].arguments[0], 'Left4Status unavailable: HTTP 404 from ' + api + 'v1/status');
 });
 
 test('proxy states stay distinct and missing counts are never shown as zero', async t => {
