@@ -307,7 +307,8 @@ client.on('messageCreate', async message => {
 				timestamp: new Date().getTime(),
 				discord_prefix: `&#7289DA[Discord${config.rank_colors[role.toLowerCase()]}${role}&#7289DA]&r ${name} &#7289DA&l»&r `,
 				discord_id: message.member.id,
-				content: content,
+				// One line, so the server log's chat marker covers the whole message
+				content: content.replace(/\s*\n\s*/g, ' '),
 				attachments: message.attachments,
 
 				// @TODO Check if rank sufficient to use color and format
