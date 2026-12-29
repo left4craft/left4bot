@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const config = require('../config');
-const { discord_chat, no_mentions } = require('../util/chat');
+const { discord_chat } = require('../util/chat');
 const subscriber = require('../subscribers/chat');
 
 const build = (role, name, content = 'hi') => discord_chat({
@@ -26,12 +26,18 @@ test('Discord messages reach the game on one line without color or format', () =
 
 test('messages from the game never ping anyone', async () => {
 	const sent = [];
-	const channel = { send: async options => sent.push(options) };
+	// Every send fails too, which must not stop the next one.
+	const channel = {
+		send: async options => {
+			sent.push(options);
+			throw new Error('Discord said no');
+		}
+	};
 	const depend = {
 		config,
 		discord_client: { channels: { fetch: async () => channel } },
 		log: { console() {}, warn() {} },
-		webhook: { send() {} } // its default is set in index.js
+		webhook: channel
 	};
 	const ping = '<@1> <@&2> @everyone';
 	const messages = [
@@ -49,9 +55,9 @@ test('messages from the game never ping anyone', async () => {
 		await subscriber.execute('minecraft.chat', message, depend);
 	}
 	await new Promise(setImmediate);
-	assert.equal(sent.length, 19);
+	assert.equal(sent.length, 20);
 	for (const options of sent) {
 		assert.match(options.content, /<@1>/);
-		assert.deepEqual(options.allowedMentions, no_mentions);
+		assert.deepEqual(options.allowedMentions, { parse: [] });
 	}
 });

@@ -14,8 +14,10 @@ module.exports = {
 		const admin_chat = await client.channels.fetch(config.admin_chan_id);
 		const ssonly = await client.channels.fetch(config.socialspy_chan_id);
 
-		// Player text must never ping anyone. The webhook has the same default in index.js.
-		const send = (chan, content) => chan.send({ content, allowedMentions: no_mentions });
+		// Player text must never ping anyone. One channel failing doesn't stop the others.
+		const deliver = (chan, options) => chan.send({ ...options, allowedMentions: no_mentions })
+			.catch(e => log.warn(e));
+		const send = (chan, content) => deliver(chan, { content });
 
 		const sendToBoth = async (content) => {
 			await send(minecraft_chat, content);
@@ -42,7 +44,7 @@ module.exports = {
 			switch (message.type) {
 			case 'chat':
 				log.console(`[CHAT IN] ${message.name}: ${clean_content}`);
-				webhook.send({
+				deliver(webhook, {
 					// crafatar.com shut down; mc-heads takes dashed uuids too
 					avatarURL: 'https://mc-heads.net/avatar/' + message.uuid,
 					content: clean_content,
