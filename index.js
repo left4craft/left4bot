@@ -23,6 +23,7 @@ const client = new Discord.Client({
 const redis = require('redis');
 const { createStatusMonitor } = require('./util/status.js');
 const { startHeartbeat } = require('./util/heartbeat.js');
+const { discord_chat, no_mentions } = require('./util/chat.js');
 
 const config = require('./config.js');
 const player_util = require('./util/player_util.js');
@@ -38,7 +39,10 @@ const log = new Logger({
 client.commands = new Discord.Collection();
 const cooldowns = new Discord.Collection();
 
-const chat_bridge = new Discord.WebhookClient({ id: config.chat_webhook_id, token: process.env.CHAT_WEBHOOK_TOKEN });
+const chat_bridge = new Discord.WebhookClient(
+	{ id: config.chat_webhook_id, token: process.env.CHAT_WEBHOOK_TOKEN },
+	{ allowedMentions: no_mentions }
+);
 
 const redis_options = {
 	socket: {
@@ -291,30 +295,18 @@ client.on('messageCreate', async message => {
 				text = 'Failed to parse minecraft.players';
 			}
 
-			message.channel.send(text);
+			message.channel.send({ content: text, allowedMentions: no_mentions });
 			message.delete();
 		} else {
 			const role = message.member.roles.highest.name;
 			const name = message.member.displayName;
-			let content = emoji
+			const content = emoji
 				.unemojify(message.cleanContent) // replace standard/unicode emojis
 				.replace(/<a?(:\S*:)\d{18}>/gm, '$1') // replace custom emoji with their names
 				.replace(/:([_a-zA-Z0-9]*):/gm, ($_, $1) => emojis[$1] || $_); // replace some emoji names with other text
 
-			redis_client.publish('minecraft.chat', JSON.stringify({
-				type: 'discord_chat',
-				discord_username: message.author.tag,
-				timestamp: new Date().getTime(),
-				discord_prefix: `&#7289DA[Discord${config.rank_colors[role.toLowerCase()]}${role}&#7289DA]&r ${name} &#7289DA&l»&r `,
-				discord_id: message.member.id,
-				// One line, so the server log's chat marker covers the whole message
-				content: content.replace(/\s*\n\s*/g, ' '),
-				attachments: message.attachments,
-
-				// @TODO Check if rank sufficient to use color and format
-				color: true,
-				format: true
-			})).catch(e => log.error(e));
+			redis_client.publish('minecraft.chat', JSON.stringify(discord_chat(message, content, config.rank_colors)))
+				.catch(e => log.error(e));
 
 			log.console(`[CHAT OUT] [${role}] ${name}: ${content}`);
 
@@ -326,7 +318,10 @@ client.on('messageCreate', async message => {
 				});
 			} else {
 				const admin = await client.channels.fetch(config.admin_chan_id);
-				admin.send(`[DSC] **${name}** said: \`${content.replace(/`/g, '\\`')}\``);
+				admin.send({
+					content: `[DSC] **${name}** said: \`${content.replace(/`/g, '\\`')}\``,
+					allowedMentions: no_mentions
+				});
 			}
 
 		}
@@ -360,22 +355,16 @@ client.on('messageCreate', async message => {
 			await redis_client.set('minecraft.countinggame', JSON.stringify({ 'last_num': this_num, 'last_author': message.author.id }));
 
 			if (Math.random() < 0.08) {
-				message.reply('You just won $25 in game for counting ' + String(this_num));
+				message.reply(`You won $25 for counting ${this_num}.`);
 				const uuid = await player_util.get_uuid(message.author.id, sql_pool, log);
 				if (uuid != null) {
 					redis_client.publish('minecraft.console.survival.in', `eco give ${uuid} 25`).catch(e => log.error(e));
 				}
 			} else if (Math.random() < 0.02) {
-				message.reply('You just won $50 in game for counting ' + String(this_num));
+				message.reply(`You won $50 for counting ${this_num}.`);
 				const uuid = await player_util.get_uuid(message.author.id, sql_pool, log);
 				if (uuid != null) {
 					redis_client.publish('minecraft.console.survival.in', `eco give ${uuid} 50`).catch(e => log.error(e));
-				}
-			} else if (Math.random() < 0.01) {
-				message.reply('You just won a normal crate key in game for counting ' + String(this_num));
-				const uuid = await player_util.get_uuid(message.author.id, sql_pool, log);
-				if (uuid != null) {
-					redis_client.publish('minecraft.console.hub.in', `givecosmetic ${message.member.displayName} 1 0`).catch(e => log.error(e));
 				}
 			}
 		}

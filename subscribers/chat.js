@@ -1,3 +1,5 @@
+const { no_mentions } = require('../util/chat.js');
+
 module.exports = {
 	channels: ['minecraft.chat'],
 	async execute(channel, message, depend) {
@@ -12,9 +14,14 @@ module.exports = {
 		const admin_chat = await client.channels.fetch(config.admin_chan_id);
 		const ssonly = await client.channels.fetch(config.socialspy_chan_id);
 
+		// Player text must never ping anyone. One channel failing doesn't stop the others.
+		const deliver = (chan, options) => chan.send({ ...options, allowedMentions: no_mentions })
+			.catch(e => log.warn(e));
+		const send = (chan, content) => deliver(chan, { content });
+
 		const sendToBoth = async (content) => {
-			await minecraft_chat.send(content);
-			await admin_chat.send(content);
+			await send(minecraft_chat, content);
+			await send(admin_chat, content);
 		};
 
 		const strip = (content) => {
@@ -37,19 +44,19 @@ module.exports = {
 			switch (message.type) {
 			case 'chat':
 				log.console(`[CHAT IN] ${message.name}: ${clean_content}`);
-				webhook.send({
+				deliver(webhook, {
 					// crafatar.com shut down; mc-heads takes dashed uuids too
 					avatarURL: 'https://mc-heads.net/avatar/' + message.uuid,
 					content: clean_content,
 					username: capitalize_rank(strip(message.webhook_name))
 				});
-				admin_chat.send(`[MC] **${strip(message.nick)}** said: \`${clean_content.replace(/`/g, '\\`')}\``);
+				send(admin_chat, `[MC] **${strip(message.nick)}** said: \`${clean_content.replace(/`/g, '\\`')}\``);
 				break;
 
 			case 'pm':
 				log.console(`[PM] ${message.from_name} -> ${message.to_name}: ${clean_content}`);
-				admin_chat.send(`[MC:PM] **${message.from_name}** said to **${message.to_name}**: \`${clean_content.replace(/`/g, '\\`')}\``);
-				ssonly.send(`**${message.from_name}** to **${message.to_name}** » \`${clean_content.replace(/`/g, '\\`')}\``);
+				send(admin_chat, `[MC:PM] **${message.from_name}** said to **${message.to_name}**: \`${clean_content.replace(/`/g, '\\`')}\``);
+				send(ssonly, `**${message.from_name}** to **${message.to_name}** » \`${clean_content.replace(/`/g, '\\`')}\``);
 				break;
 
 			case 'afk':

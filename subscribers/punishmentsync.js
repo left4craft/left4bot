@@ -1,3 +1,5 @@
+const { no_mentions } = require('../util/chat.js');
+
 module.exports = {
 	channels: ['minecraft.punish'],
 
@@ -52,7 +54,10 @@ module.exports = {
 
 					const muted_chan = client.channels.fetch(config.muted_channel_id);
 					muted_chan.then(chan => {
-						chan.send(`${member.displayName}'s punishment has expired.`);
+						chan.send({
+							content: `${member.displayName}'s punishment has expired.`,
+							allowedMentions: no_mentions
+						});
 					});
 
 					const support_chan = client.channels.fetch(config.support_channel_id);

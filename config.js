@@ -136,7 +136,7 @@ module.exports = {
 		pretty: 'discord.left4craft.com'
 	},
 	{
-		name: 'Shop / Donation Store',
+		name: 'Shop',
 		url: 'https://www.left4craft.com/shop',
 		pretty: 'www.left4craft.com/shop'
 	},
