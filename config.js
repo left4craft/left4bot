@@ -60,7 +60,7 @@ module.exports = {
 	/**
 	 * Voting streaks leaderboard
 	 */
-	leaderboard_chan_id: null, // a channel only the bot writes in. null = off
+	leaderboard_chan_id: '1587674328164728976', // a channel only the bot writes in. null = off
 	leaderboard_update_interval: 300, // in seconds
 
 	/**
