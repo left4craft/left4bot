@@ -97,9 +97,9 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 		const started = Date.now();
 		await send(id, 'on', asked_at, async () => {
 			const { rows: [row] } = await query(`UPDATE streak_reminders r SET reminded_for = ${today}
-				FROM discord_users l, streaks s WHERE ${due} AND r.discord_id = $2
+				FROM discord_users l, streaks s WHERE ${due} AND r.discord_id = $2 AND ${same_request}
 				RETURNING r.reminded_for AS day, s.streak, floor(extract(epoch FROM s.until - now()) / 60)::integer AS minutes`,
-			[retrying(), id]).catch(error => {
+			[retrying(), id, asked_at]).catch(error => {
 				unsure.set(id, since ?? started); // the database may still finish this
 				throw error;
 			});
