@@ -444,3 +444,18 @@ test('two codes asked for at once are both kept', async () => {
 	const codes = JSON.parse(store.get('discord.synccodes'));
 	assert.deepEqual([codes[rosie].code, codes[alex].code], [first, second]);
 });
+
+test('old codes expiring do not take a new one with them', async () => {
+	const store = new Map();
+	let write;
+	const written = new Promise(resolve => write = resolve);
+	const redis = { get: async key => store.get(key) ?? null, set: async (key, value) => store.set(key, value) };
+	const slow = { ...redis, set: async (key, value) => { await written; store.set(key, value); } };
+	const creating = sync.create_code(slow, rosie);
+	const expiring = sync.expire_tokens({ ...redis, set: async (key, value) => { await creating; store.set(key, value); } });
+	await new Promise(resolve => setImmediate(resolve));
+	write();
+	const code = await creating;
+	await expiring;
+	assert.equal(JSON.parse(store.get('discord.synccodes'))[rosie].code, code);
+});

@@ -59,10 +59,10 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 		} catch (error) {
 			if (CannotSendMessagesToThisUserErrorCodes.includes(error.code)) {
 				// "epoch" is how the proxy knows to tell a player who asked in game
-				await query(`UPDATE streak_reminders SET state = 'off', asked_at = 'epoch'
+				const { rowCount } = await query(`UPDATE streak_reminders SET state = 'off', asked_at = 'epoch'
 					WHERE discord_id = $1 AND state = $2 AND ${same_request}`,
 				[id, message ? 'on' : state, asked_at]);
-				return false;
+				return !rowCount; // they have asked again since, and that request gets its own answer
 			}
 			const refused = error instanceof DiscordAPIError;
 			if (message) await release(refused);
