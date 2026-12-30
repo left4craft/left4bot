@@ -49,39 +49,40 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 	Sends what claim() returns. After a failure, release() is told whether Discord refused it, so it can't have arrived.
 	Returns false if Discord can't DM this player, which turns their reminders off.
 	*/
-	async function send(id, state, claim, release) {
-		let message, asked_at;
+	async function send(id, state, asked_at, claim, release) {
+		let message;
 		try {
 			// "force" always asks Discord, so if Discord is down this fails before anything is claimed
 			const dm = await client.users.createDM(id, { force: true });
-			({ message, asked_at } = await claim());
+			message = await claim();
 			if (message) await dm.send({ ...message, enforceNonce: true });
 		} catch (error) {
 			if (CannotSendMessagesToThisUserErrorCodes.includes(error.code)) {
 				// "epoch" is how the proxy knows to tell a player who asked in game
 				await query(`UPDATE streak_reminders SET state = 'off', asked_at = 'epoch'
-					WHERE discord_id = $1 AND state = $2 AND ($3::timestamptz IS NULL OR ${same_request})`,
+					WHERE discord_id = $1 AND state = $2 AND ${same_request}`,
 				[id, message ? 'on' : state, asked_at]);
 				return false;
 			}
 			const refused = error instanceof DiscordAPIError;
-			if (message) await release(refused, asked_at);
+			if (message) await release(refused);
 			if (!refused) throw error;
 			log.warn(`Voting reminder not sent: ${reason(error)}`);
 		}
 		return true;
 	}
 
-	async function confirm(id) {
-		const reachable = await send(id, 'asked', async () => {
+	async function confirm({ discord_id: id, asked_at }) {
+		const reachable = await send(id, 'asked', asked_at, async () => {
 			const { rows: [row] } = await query(
-				'UPDATE streak_reminders SET state = \'on\' WHERE discord_id = $1 AND state = \'asked\' RETURNING asked_at', [id]);
-			return row ? { asked_at: row.asked_at, message: {
+				`UPDATE streak_reminders SET state = 'on' WHERE discord_id = $1 AND state = 'asked'
+				AND ${same_request.replace('$3', '$2')} RETURNING asked_at`, [id, asked_at]);
+			return row && {
 				content: on_text,
 				components: buttons(turn_off),
 				nonce: `${BigInt(id).toString(36)}-${row.asked_at.getTime().toString(36)}`
-			} } : {};
-		}, async (refused, asked_at) => {
+			};
+		}, async refused => {
 			if (refused) await query(`UPDATE streak_reminders SET state = 'asked'
 				WHERE discord_id = $1 AND state = 'on' AND ${same_request.replace('$3', '$2')}`, [id, asked_at]);
 		});
@@ -91,23 +92,23 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 		await interaction.followUp({ content: 'Couldn\'t DM you on Discord.', flags: MessageFlags.Ephemeral });
 	}
 
-	async function remind(id) {
+	async function remind({ discord_id: id, asked_at }) {
 		const since = unsure.get(id);
 		const started = Date.now();
-		await send(id, 'on', async () => {
+		await send(id, 'on', asked_at, async () => {
 			const { rows: [row] } = await query(`UPDATE streak_reminders r SET reminded_for = ${today}
 				FROM discord_users l, streaks s WHERE ${due} AND r.discord_id = $2
-				RETURNING r.reminded_for AS day, r.asked_at, s.streak, floor(extract(epoch FROM s.until - now()) / 60)::integer AS minutes`,
+				RETURNING r.reminded_for AS day, s.streak, floor(extract(epoch FROM s.until - now()) / 60)::integer AS minutes`,
 			[retrying(), id]).catch(error => {
 				unsure.set(id, since ?? started); // the database may still finish this
 				throw error;
 			});
 			unsure.delete(id);
-			return row ? { asked_at: row.asked_at, message: {
+			return row && {
 				content: `Your ${row.streak}-day voting streak ends in ${time_left(row.minutes)}.`,
 				components: buttons(vote, turn_off),
 				nonce: `${id}-${row.day}`
-			} } : {};
+			};
 		}, async refused => {
 			if (refused && !since) await query('UPDATE streak_reminders SET reminded_for = NULL WHERE discord_id = $1', [id]);
 			else unsure.set(id, since ?? started);
@@ -122,13 +123,13 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 			WHERE (state = 'on' OR state = 'asked' AND asked_at < now() - interval '30 minutes')
 			AND NOT EXISTS (SELECT FROM discord_users l WHERE l.discordid = r.discord_id)`);
 
-		const asked = await query(`SELECT r.discord_id FROM streak_reminders r
+		const asked = await query(`SELECT r.discord_id, r.asked_at FROM streak_reminders r
 			JOIN discord_users l ON l.discordid = r.discord_id WHERE r.state = 'asked'`);
-		for (const row of asked.rows) await confirm(row.discord_id);
+		for (const row of asked.rows) await confirm(row);
 
-		const ending = await query(`SELECT r.discord_id FROM streak_reminders r, discord_users l, streaks s WHERE ${due}`,
+		const ending = await query(`SELECT r.discord_id, r.asked_at FROM streak_reminders r, discord_users l, streaks s WHERE ${due}`,
 			[retrying()]);
-		for (const row of ending.rows) await remind(row.discord_id);
+		for (const row of ending.rows) await remind(row);
 	}
 
 	let running, failed;
@@ -163,10 +164,11 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 			const { rows: [row] } = await query(`INSERT INTO streak_reminders AS r (discord_id, state, asked_at)
 				VALUES ($1, 'asked', now()) ON CONFLICT (discord_id) DO UPDATE SET state = 'asked', asked_at = now()
 				WHERE r.state <> 'on' OR NOT EXISTS (SELECT FROM discord_users l WHERE l.discordid = r.discord_id)
-				RETURNING EXISTS (SELECT FROM discord_users l WHERE l.discordid = r.discord_id) AS linked`, [id]);
+				RETURNING r.discord_id, r.asked_at,
+					EXISTS (SELECT FROM discord_users l WHERE l.discordid = r.discord_id) AS linked`, [id]);
 			asking.set(id, interaction);
 			if (!row) return;
-			if (row.linked) await confirm(id).catch(async error => {
+			if (row.linked) await confirm(row).catch(async error => {
 				// Discord didn't answer. They are on, or the next check turns them on
 				const { rowCount: still_on } = await query(
 					'SELECT FROM streak_reminders WHERE discord_id = $1 AND state <> \'off\'', [id]);
