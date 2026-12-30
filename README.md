@@ -32,6 +32,7 @@ The reminder tests also need an empty Postgres, and are skipped without one:
 
 ```sh
 docker run --rm -d --name reminders-test -e POSTGRES_PASSWORD=test -p 127.0.0.1:54330:5432 postgres:17-alpine
+until docker exec reminders-test pg_isready -qh 127.0.0.1; do sleep 1; done
 TEST_POSTGRES_PORT=54330 npm test
 docker rm -f reminders-test
 ```

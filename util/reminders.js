@@ -5,6 +5,7 @@ const { create_code } = require('./sync.js');
 
 const MINUTE = 60000;
 const off_text = 'Voting streak reminders off.';
+const on_text = 'Voting streak reminders on.';
 const down_text = 'Voting streaks are down right now. Try again soon.';
 
 const turn_off = new ButtonBuilder().setCustomId('reminders_off').setLabel('Turn off').setStyle(ButtonStyle.Secondary);
@@ -20,6 +21,9 @@ const due = `l.discordid = r.discord_id AND s.uuid = l.uuid AND r.state = 'on' A
 
 // The check runs just after the 8 hours begin, so 7h 59m is still 8h
 const time_left = (minutes) => minutes < 60 ? `${Math.max(1, minutes)}m` : `${Math.floor((minutes + 5) / 60)}h`;
+
+// So a late answer to one request can't undo the next. JavaScript has no microseconds
+const same_request = 'date_trunc(\'milliseconds\', asked_at) = $3';
 
 const reason = (error) => error.message || error.code;
 
@@ -46,21 +50,22 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 	Returns false if Discord can't DM this player, which turns their reminders off.
 	*/
 	async function send(id, state, claim, release) {
-		let message;
+		let message, asked_at;
 		try {
 			// "force" always asks Discord, so if Discord is down this fails before anything is claimed
 			const dm = await client.users.createDM(id, { force: true });
-			message = await claim();
+			({ message, asked_at } = await claim());
 			if (message) await dm.send({ ...message, enforceNonce: true });
 		} catch (error) {
 			if (CannotSendMessagesToThisUserErrorCodes.includes(error.code)) {
 				// "epoch" is how the proxy knows to tell a player who asked in game
-				await query('UPDATE streak_reminders SET state = \'off\', asked_at = \'epoch\' WHERE discord_id = $1 AND state = $2',
-					[id, message ? 'on' : state]);
+				await query(`UPDATE streak_reminders SET state = 'off', asked_at = 'epoch'
+					WHERE discord_id = $1 AND state = $2 AND ($3::timestamptz IS NULL OR ${same_request})`,
+				[id, message ? 'on' : state, asked_at]);
 				return false;
 			}
 			const refused = error instanceof DiscordAPIError;
-			if (message) await release(refused);
+			if (message) await release(refused, asked_at);
 			if (!refused) throw error;
 			log.warn(`Voting reminder not sent: ${reason(error)}`);
 		}
@@ -71,13 +76,14 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 		const reachable = await send(id, 'asked', async () => {
 			const { rows: [row] } = await query(
 				'UPDATE streak_reminders SET state = \'on\' WHERE discord_id = $1 AND state = \'asked\' RETURNING asked_at', [id]);
-			return row && {
-				content: 'Voting streak reminders on.',
+			return row ? { asked_at: row.asked_at, message: {
+				content: on_text,
 				components: buttons(turn_off),
 				nonce: `${BigInt(id).toString(36)}-${row.asked_at.getTime().toString(36)}`
-			};
-		}, async refused => {
-			if (refused) await query('UPDATE streak_reminders SET state = \'asked\' WHERE discord_id = $1 AND state = \'on\'', [id]);
+			} } : {};
+		}, async (refused, asked_at) => {
+			if (refused) await query(`UPDATE streak_reminders SET state = 'asked'
+				WHERE discord_id = $1 AND state = 'on' AND ${same_request.replace('$3', '$2')}`, [id, asked_at]);
 		});
 		const interaction = asking.get(id);
 		if (reachable || !interaction) return;
@@ -91,14 +97,17 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 		await send(id, 'on', async () => {
 			const { rows: [row] } = await query(`UPDATE streak_reminders r SET reminded_for = ${today}
 				FROM discord_users l, streaks s WHERE ${due} AND r.discord_id = $2
-				RETURNING r.reminded_for AS day, s.streak, floor(extract(epoch FROM s.until - now()) / 60)::integer AS minutes`,
-			[retrying(), id]);
+				RETURNING r.reminded_for AS day, r.asked_at, s.streak, floor(extract(epoch FROM s.until - now()) / 60)::integer AS minutes`,
+			[retrying(), id]).catch(error => {
+				unsure.set(id, since ?? started); // the database may still finish this
+				throw error;
+			});
 			unsure.delete(id);
-			return row && {
+			return row ? { asked_at: row.asked_at, message: {
 				content: `Your ${row.streak}-day voting streak ends in ${time_left(row.minutes)}.`,
 				components: buttons(vote, turn_off),
 				nonce: `${id}-${row.day}`
-			};
+			} } : {};
 		}, async refused => {
 			if (refused && !since) await query('UPDATE streak_reminders SET reminded_for = NULL WHERE discord_id = $1', [id]);
 			else unsure.set(id, since ?? started);
@@ -157,7 +166,14 @@ function createReminders({ discord_client: client, log, redis_client, sql_pool }
 				RETURNING EXISTS (SELECT FROM discord_users l WHERE l.discordid = r.discord_id) AS linked`, [id]);
 			asking.set(id, interaction);
 			if (!row) return;
-			if (row.linked) await confirm(id);
+			if (row.linked) await confirm(id).catch(async error => {
+				// Discord didn't answer. They are on, or the next check turns them on
+				const { rowCount: still_on } = await query(
+					'SELECT FROM streak_reminders WHERE discord_id = $1 AND state <> \'off\'', [id]);
+				if (!still_on) throw error;
+				log.warn(`Voting reminders button failed: ${reason(error)}`);
+				await reply(on_text);
+			});
 			else await reply(`Type \`/discord ${await create_code(redis_client, id)}\` in game.`);
 		} catch (error) {
 			log.warn(`Voting reminders button failed: ${reason(error)}`);

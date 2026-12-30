@@ -244,7 +244,7 @@ test('with Postgres', { skip: !port && 'TEST_POSTGRES_PORT is not set' }, async 
 		await bot.run();
 		await start(pool, bot.discord).run();
 		assert.equal(bot.discord.tries, 2);
-		const dms = bot.discord.dms.toSorted((a, b) => a.to - b.to);
+		const dms = bot.discord.dms.toSorted((a, b) => BigInt(a.to) < BigInt(b.to) ? -1 : 1);
 		assert.deepEqual(dms.map(dm => dm.content), [
 			'Your 12-day voting streak ends in 8h.',
 			'Your 12-day voting streak ends in 59m.'
@@ -400,6 +400,15 @@ test('with Postgres', { skip: !port && 'TEST_POSTGRES_PORT is not set' }, async 
 		assert.match(bot.discord.replies[0].content, /^Type `\/discord /);
 	});
 
+	await check('pressed while Discord does not answer: they are on, so they are not told to press again', async () => {
+		const bot = start(pool);
+		await link(rosie, 'Rosie');
+		bot.discord.fail = async path => { if (path.endsWith('/messages')) throw new Error('socket hang up'); };
+		await bot.click('reminders', rosie);
+		assert.equal((await row(rosie)).state, 'on');
+		assert.deepEqual(bot.discord.replies.map(reply => reply.content), ['Voting streak reminders on.']);
+	});
+
 	await check('a vote while the bot is sending stops the reminder', async () => {
 		const bot = start(pool);
 		await ending(rosie);
@@ -422,4 +431,16 @@ test('the sync button gives the same kind of code', async () => {
 	const { code, expires } = JSON.parse(store.get('discord.synccodes'))[rosie];
 	assert.match(reply, new RegExp(`type \`/discord ${code}\` to sync`));
 	assert.ok(expires > Date.now() + 29 * 60000);
+});
+
+test('two codes asked for at once are both kept', async () => {
+	const store = new Map();
+	const later = () => new Promise(resolve => setImmediate(resolve));
+	const redis = {
+		get: async key => { await later(); return store.get(key) ?? null; },
+		set: async (key, value) => { await later(); store.set(key, value); }
+	};
+	const [first, second] = await Promise.all([sync.create_code(redis, rosie), sync.create_code(redis, alex), sync.expire_tokens(redis)]);
+	const codes = JSON.parse(store.get('discord.synccodes'));
+	assert.deepEqual([codes[rosie].code, codes[alex].code], [first, second]);
 });
