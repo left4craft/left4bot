@@ -36,6 +36,10 @@ module.exports = {
 					.setCustomId('sync')
 					.setLabel('Sync Minecraft Account')
 					.setStyle(Discord.ButtonStyle.Success),
+				new Discord.ButtonBuilder()
+					.setCustomId('reminders')
+					.setLabel('Voting streak reminders')
+					.setStyle(Discord.ButtonStyle.Secondary),
 			);
 
 		const topMessage = await interaction.channel.send({ embeds: [

@@ -18,4 +18,20 @@ Deploy Left4Status first, then restart Left4Bot. Without a valid endpoint and si
 
 After connecting to Discord, the bot reports readiness immediately and every 30 seconds. A disconnected or reconnecting shard reports `stalled`. On SIGINT or SIGTERM the bot attempts a final `stopped` report. Check the Discord section at `/services/left4bot/` on the status site after the next monitor run.
 
+## Voting streaks
+
+One message shows the ten longest voting streaks and the record. Set `leaderboard_chan_id` in [config.js](config.js) to turn it on. The bot needs View Channel, Send Messages and Embed Links there. It reads the `streaks` table, which left4web's `006_votes.sql` creates, and keeps the message's id in Redis as `minecraft.leaderboard`. Delete the message and it posts a new one at the next change.
+
+The bot also DMs players who asked, 8 hours before their streak ends. They turn reminders on with the button from `/welcome` or with `/streak` in game. The `streak_reminders` table, also from `006_votes.sql`, says who asked and which day they were last reminded for. After an update that changes the buttons, run `/welcome` again and delete the old copy.
+
+## Development
+
 Use Node 24 and run `npm ci`, `npm test` and `npm run lint` for local checks. Tests use simulated Discord and HTTP calls.
+
+The reminder tests also need an empty Postgres, and are skipped without one:
+
+```sh
+docker run --rm -d --name reminders-test -e POSTGRES_PASSWORD=test -p 127.0.0.1:54330:5432 postgres:17-alpine
+TEST_POSTGRES_PORT=54330 npm test
+docker rm -f reminders-test
+```

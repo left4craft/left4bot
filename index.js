@@ -22,6 +22,8 @@ const client = new Discord.Client({
 
 const redis = require('redis');
 const { createStatusMonitor } = require('./util/status.js');
+const { createLeaderboard } = require('./util/leaderboard.js');
+const { createReminders } = require('./util/reminders.js');
 const { startHeartbeat } = require('./util/heartbeat.js');
 const { discord_chat, no_mentions } = require('./util/chat.js');
 
@@ -64,6 +66,7 @@ const sql_pool = new Pool({
 	// PlanetScale requires TLS; the cert chains to a public CA so the
 	// default Node trust store verifies it.
 	ssl: { rejectUnauthorized: true },
+	connectionTimeoutMillis: 10000, // the default waits forever
 	max: 5
 });
 
@@ -86,6 +89,7 @@ const dependencies = {
 	webhook: chat_bridge
 };
 dependencies.refreshStatus = createStatusMonitor(dependencies);
+const reminders = createReminders(dependencies);
 
 redis_client.on('error', (error) => {
 	log.error(error);
@@ -175,6 +179,15 @@ client.once('clientReady', async () => {
 	dependencies.refreshStatus();
 	setInterval(dependencies.refreshStatus, config.status_update_interval * 1000);
 
+	if (config.leaderboard_chan_id) {
+		const refreshLeaderboard = createLeaderboard(dependencies);
+		refreshLeaderboard();
+		setInterval(refreshLeaderboard, config.leaderboard_update_interval * 1000);
+	}
+
+	reminders.run();
+	setInterval(reminders.run, 60000);
+
 	redis_client.publish('minecraft.punish', 'update').catch(e => log.error(e));
 	setInterval(() => {
 		redis_client.publish('minecraft.punish', 'update').catch(e => log.error(e));
@@ -192,6 +205,8 @@ client.on('interactionCreate', async interaction => {
 	if (interaction.isButton()) {
 		if (interaction.customId === 'sync') {
 			await sync.sync_message(redis_client, interaction);
+		} else if (['reminders', 'reminders_off'].includes(interaction.customId)) {
+			await reminders.press(interaction);
 		}
 		return;
 	}

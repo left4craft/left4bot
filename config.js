@@ -58,6 +58,12 @@ module.exports = {
 	},
 
 	/**
+	 * Voting streaks leaderboard
+	 */
+	leaderboard_chan_id: null, // a channel only the bot writes in. null = off
+	leaderboard_update_interval: 300, // in seconds
+
+	/**
 	 * Status
 	 */
 	status_update_interval: 60, // in seconds
